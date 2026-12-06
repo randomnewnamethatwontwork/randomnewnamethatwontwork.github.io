@@ -21,70 +21,63 @@
 
 <main class="app-container">
 
+    <!-- =====================================
+         HEADER: refresh · last reading · photo
+    ====================================== -->
+
     <header class="app-header">
-        <div class="app-title">DRIVINGLOG</div>
-        <button type="button" class="storage-status" id="storageStatus">LOCAL</button>
+        <button type="button" class="icon-button" id="refreshButton" aria-label="New reading (refresh)">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+        </button>
+
+        <button type="button" class="last-reading" id="lastReading">No readings yet</button>
+
+        <button type="button" class="icon-button photo-button" id="cameraButton" aria-label="Take odometer photo">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+            <span class="photo-dot" id="photoDot" hidden></span>
+        </button>
     </header>
 
 
     <!-- =====================================
-         LOG (NEW READING)
+         LOG
     ====================================== -->
 
     <section class="screen entry-screen" id="screen-log">
 
-        <!-- LAST READING -->
-        <div class="last-reading" id="lastReading">
-            <span class="last-label">LAST READING</span>
-            <span id="lastReadingText">None yet</span>
-        </div>
-
-        <!-- PHOTO + ODOMETER -->
+        <!-- ODOMETER (the main thing) -->
         <div class="odometer-row">
 
-            <div class="photo-block">
-                <button type="button" id="cameraButton" class="camera-button" aria-label="Take odometer photo">
-                    <span class="camera-icon" aria-hidden="true">
-                        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
-                    </span>
-                    <span class="camera-label">PHOTO</span>
-                </button>
-                <button type="button" id="photoPreview" class="photo-preview" aria-label="View photo full screen" hidden></button>
-            </div>
+            <button type="button" class="save-button" id="saveButton">SAVE</button>
 
-            <div class="odometer-section">
-                <label for="mileageInput">ODOMETER · KM</label>
+            <div class="odometer">
+                <div class="odometer-display" id="mileageDisplay" aria-hidden="true"></div>
                 <input type="text" id="mileageInput" class="mileage-input"
-                       placeholder="000000" inputmode="numeric" pattern="[0-9]*"
-                       autocomplete="off" enterkeyhint="done" maxlength="9">
-                <div class="live-line" id="liveLine">&nbsp;</div>
+                       inputmode="numeric" pattern="[0-9]*" autocomplete="off"
+                       enterkeyhint="done" maxlength="9" aria-label="Odometer in km">
             </div>
 
         </div>
 
-        <div class="photo-status" id="photoStatus"></div>
-
-        <!-- WARNING (reading lower than before) -->
-        <div class="mileage-warning" id="mileageWarning" hidden>
-            <p id="mileageWarningText"></p>
-            <div class="warning-actions">
-                <button type="button" id="mileageSuggestButton"></button>
-                <button type="button" id="mileageOverrideButton">Save as typed</button>
-            </div>
-        </div>
+        <div class="live-line" id="liveLine">&nbsp;</div>
 
         <!-- FROM / TO -->
         <div class="journey-fields">
 
             <div class="field-group">
-                <label for="fromInput">FROM <span class="field-hint">where you are</span></label>
-                <input type="text" id="fromInput" list="placeList" placeholder="Where are you?" autocomplete="off" enterkeyhint="next">
+                <label for="fromInput">FROM</label>
+                <div class="input-wrap">
+                    <input type="text" id="fromInput" list="placeList" autocomplete="off" enterkeyhint="done">
+                    <span class="status-tag" id="fromStatus"></span>
+                </div>
                 <div class="chip-row" id="fromChips"></div>
             </div>
 
             <div class="field-group">
-                <label for="toInput">TO <span class="field-hint">leave blank when arriving</span></label>
-                <input type="text" id="toInput" list="placeList" placeholder="Where are you going?" autocomplete="off" enterkeyhint="done">
+                <label for="toInput">TO</label>
+                <div class="input-wrap">
+                    <input type="text" id="toInput" list="placeList" autocomplete="off" enterkeyhint="done">
+                </div>
                 <div class="chip-row" id="toChips"></div>
             </div>
 
@@ -92,20 +85,14 @@
 
         </div>
 
-        <!-- NOTES -->
+        <!-- NOTES (tap to open) -->
         <div class="notes-section">
-            <label for="notesInput">NOTES</label>
-            <textarea id="notesInput" placeholder="Anything worth remembering…" rows="2"></textarea>
+            <button type="button" class="notes-toggle" id="notesToggle">+ Notes</button>
+            <textarea id="notesInput" placeholder="Anything worth remembering…" rows="3" hidden></textarea>
         </div>
 
-        <!-- FOOTER -->
-        <footer class="entry-footer">
-            <div class="entry-meta">
-                <span id="timestampDisplay">—</span>
-                <span id="saveStatus">Ready</span>
-            </div>
-            <button type="button" id="nextReadingButton" class="next-button" disabled>NEXT READING ›</button>
-        </footer>
+        <!-- SUMMARY (scroll down) -->
+        <div class="summary" id="summary"></div>
 
     </section>
 
@@ -139,26 +126,32 @@
         </div>
 
         <div class="panel">
-            <p class="panel-text" id="lastBackupText">No backup made yet.</p>
-            <p class="panel-text muted">Everything lives only on this phone until you back it up. A full backup is one .zip file with all readings, the edit history, your places and the photos.</p>
+            <p class="panel-text" id="lastExportText">Nothing exported yet.</p>
+            <p class="panel-text muted small">Files go to your Downloads folder.</p>
         </div>
+
+        <h3 class="section-title">EXPORT</h3>
 
         <div class="button-stack">
-            <button type="button" class="primary-button" id="exportZipButton">SAVE FULL BACKUP (.ZIP)</button>
-            <button type="button" id="shareZipButton" hidden>SHARE FULL BACKUP…</button>
-            <button type="button" id="exportJsonButton">SAVE DATA ONLY (.JSON, NO PHOTOS)</button>
-            <button type="button" id="exportCsvButton">SAVE AS SPREADSHEET (.CSV)</button>
+            <button type="button" class="primary-button" id="exportZipButton">EXPORT (WITH PHOTOS) · .ZIP</button>
+            <button type="button" id="exportJsonButton">EXPORT (DATA ONLY) · .JSON</button>
+            <button type="button" id="exportCsvButton">EXPORT SPREADSHEET · .CSV</button>
         </div>
 
-        <h3 class="section-title">RESTORE</h3>
-
-        <div class="panel">
-            <label class="radio-row"><input type="radio" name="restoreMode" value="merge" checked> <span><strong>Add missing readings</strong><br><span class="muted">Keeps everything on this phone and only adds readings it doesn't have.</span></span></label>
-            <label class="radio-row"><input type="radio" name="restoreMode" value="replace"> <span><strong>Replace everything</strong><br><span class="muted">Deletes what is on this phone first.</span></span></label>
-        </div>
+        <h3 class="section-title">IMPORT</h3>
 
         <div class="button-stack">
-            <button type="button" id="restoreButton">RESTORE FROM FILE…</button>
+            <button type="button" id="importPickButton">CHOOSE FILE TO IMPORT…</button>
+        </div>
+
+        <div class="panel import-panel" id="importPanel" hidden>
+            <p class="panel-text" id="importFound"></p>
+            <label class="radio-row"><input type="radio" name="importMode" value="merge" checked> <span><strong>Add missing readings</strong><br><span class="muted">Keeps everything on this phone and only adds readings it doesn't have.</span></span></label>
+            <label class="radio-row"><input type="radio" name="importMode" value="replace"> <span><strong>Replace everything</strong><br><span class="muted">Deletes what is on this phone first.</span></span></label>
+            <div class="button-stack">
+                <button type="button" class="primary-button" id="importConfirmButton">IMPORT</button>
+                <button type="button" id="importCancelButton">CANCEL</button>
+            </div>
         </div>
 
     </section>
@@ -175,47 +168,65 @@
             <span id="appVersion"></span>
         </div>
 
+        <h3 class="section-title">ODOMETER</h3>
+
+        <div class="panel">
+            <label class="setting-label" for="startingMileageInput">Starting mileage (km)</label>
+            <input type="text" id="startingMileageInput" inputmode="numeric" pattern="[0-9]*" autocomplete="off" placeholder="e.g. 120000">
+            <p class="muted small">Shown on the odometer until your first reading is saved.</p>
+        </div>
+
+        <div class="panel">
+            <label class="setting-label" for="editDigitsSelect">Digits to edit (shown white)</label>
+            <select id="editDigitsSelect">
+                <option value="3">Last 3 digits</option>
+                <option value="2">Last 2 digits</option>
+            </select>
+        </div>
+
         <h3 class="section-title">PLACES</h3>
 
         <div class="panel">
             <label class="setting-label" for="homePlaceInput">Home is called</label>
             <input type="text" id="homePlaceInput" autocomplete="off">
-            <p class="muted small">Always first in the quick-pick list, and used for "From" on your very first reading.</p>
+            <p class="muted small">Always the first chip, and "From" on your very first reading.</p>
         </div>
 
         <div class="panel">
             <label class="setting-label" for="newPlaceInput">Quick-pick places</label>
-            <p class="muted small">Places you type are added automatically, most used first. Remove one to hide it from the list (old readings keep it).</p>
+            <p class="muted small">Places you type are added automatically, most used first. X is always there for "fill in later". Removing a place only hides its chip.</p>
             <div class="add-place-row">
                 <input type="text" id="newPlaceInput" placeholder="Add a place" autocomplete="off" enterkeyhint="done">
                 <button type="button" id="addPlaceButton">ADD</button>
             </div>
             <div id="placeManageList" class="place-manage-list"></div>
             <div id="hiddenPlacesBlock" hidden>
-                <p class="muted small">Hidden: <span id="hiddenPlacesList"></span></p>
+                <p class="muted small">Hidden (tap to bring back): <span id="hiddenPlacesList"></span></p>
             </div>
         </div>
 
-        <h3 class="section-title">CAPTURE</h3>
+        <h3 class="section-title">EXPORTS</h3>
 
         <div class="panel">
-            <label class="setting-label" for="prefillSelect">Pre-fill the odometer with</label>
-            <select id="prefillSelect">
-                <option value="3">all but the last 3 digits (under 1 000 km)</option>
-                <option value="2">all but the last 2 digits (under 100 km)</option>
-                <option value="0">nothing</option>
-            </select>
+            <label class="setting-label" for="exportPatternInput">File name</label>
+            <input type="text" id="exportPatternInput" autocomplete="off" spellcheck="false">
+            <p class="muted small">Use {yyyy} {yy} {MM} {dd} {HH} {mm} {ss} in any order. Anything else is kept as typed.</p>
+            <p class="pattern-preview" id="exportPatternPreview"></p>
+            <div class="button-row">
+                <button type="button" id="exportPatternReset">RESET</button>
+            </div>
         </div>
 
         <div class="panel">
-            <label class="setting-label" for="newEntrySelect">Start a fresh reading when I come back to the app after</label>
-            <select id="newEntrySelect">
-                <option value="5">5 minutes</option>
-                <option value="10">10 minutes</option>
-                <option value="20">20 minutes</option>
-                <option value="0">never (use NEXT READING)</option>
-            </select>
+            <label class="toggle-row">
+                <input type="checkbox" id="autoExportToggle">
+                <span>Export a data file (.json) every time I save</span>
+            </label>
         </div>
+
+        <h3 class="section-title">COLOURS</h3>
+
+        <div class="panel" id="colourList"></div>
 
         <h3 class="section-title">STORAGE</h3>
 

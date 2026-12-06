@@ -12,7 +12,7 @@
    whenever you publish a new version.
 ======================================== */
 
-const CACHE_VERSION = "2.0.0";
+const CACHE_VERSION = "3.0.0";
 const CACHE_NAME = `drivinglog-${CACHE_VERSION}`;
 
 const APP_FILES = [
