@@ -478,6 +478,39 @@ function describeCalculation(calc) {
 
 
 /* ========================================
+   ARRIVED / DEPARTED
+   Worked out, never stored:
+     odometer went up      -> arrived (you drove here)
+     same as last reading  -> departed (leaving where you parked)
+     very first reading    -> departed
+======================================== */
+
+function statusFromDistance(distance) {
+
+    if (distance === null || distance === undefined) {
+        return "departed";
+    }
+
+    if (distance > 0) {
+        return "arrived";
+    }
+
+    if (distance === 0) {
+        return "departed";
+    }
+
+    return "check";
+
+}
+
+const PLACE_LATER = "X";
+
+function hasPlaceLater(record) {
+    return record.origin === PLACE_LATER || record.destination === PLACE_LATER;
+}
+
+
+/* ========================================
    DELETE RECORD
 ======================================== */
 

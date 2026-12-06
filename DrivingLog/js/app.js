@@ -2,34 +2,34 @@
    DrivingLog
    Main Application (the LOG screen)
 
-   Capture flow:
-     1. Tap PHOTO (optional) - held until the reading saves
-     2. Type the odometer    - saves when you leave the field
-                               or press Done on the keyboard
-     3. Tap or type From / To / Notes - each saves as you go
-     4. NEXT READING, or just close the app: coming back
-        after a while starts a fresh reading by itself
+   The odometer is the main thing:
+     - it always shows the last reading in full (or the
+       starting mileage from Settings before the first one)
+     - the last 2 or 3 digits are white: tap the number
+       and they are selected, so typing replaces them
+     - the keyboard tick or SAVE saves the reading and
+       exports a data file; saving again updates the same
+       reading (and exports again)
+     - a reading lower than the last one is refused
+     - ↻ starts a new reading
 ======================================== */
 
 // Keep this in step with CACHE_VERSION in sw.js.
-const APP_VERSION = "2.0.0";
-
-const BACKUP_REMINDER_DAYS = 14;
+const APP_VERSION = "3.0.0";
 
 
 /* ========================================
    STATE
 ======================================== */
 
-let activeRecordId = null;       // the reading being captured, once saved
+let activeRecordId = null;       // the reading on screen, once saved
 let activeTimestamp = null;
 let previousRecord = null;       // the reading before it
 let entryStartedAt = null;       // first photo or keystroke
-let entryTouched = false;        // anything typed at all
-let mileageDirty = false;
-let overrideLowMileage = false;
-let savedMileageValue = "";
-let mileagePrefill = "";
+let entryTouched = false;
+let mileageDirty = false;        // number typed but not saved
+let mileageError = "";
+let savedMileageText = "";       // what the saved reading holds
 let savedFieldValues = { origin: "", destination: "", notes: "" };
 let liveTimer = null;
 let saveQueue = Promise.resolve();
@@ -42,22 +42,20 @@ let appSettings = null;
 
 const elements = {
     mileage: document.getElementById("mileageInput"),
+    display: document.getElementById("mileageDisplay"),
+    saveButton: document.getElementById("saveButton"),
     from: document.getElementById("fromInput"),
     to: document.getElementById("toInput"),
     notes: document.getElementById("notesInput"),
+    notesToggle: document.getElementById("notesToggle"),
+    fromStatus: document.getElementById("fromStatus"),
     fromChips: document.getElementById("fromChips"),
     toChips: document.getElementById("toChips"),
     placeList: document.getElementById("placeList"),
-    lastReadingText: document.getElementById("lastReadingText"),
+    lastReading: document.getElementById("lastReading"),
     liveLine: document.getElementById("liveLine"),
-    timestamp: document.getElementById("timestampDisplay"),
-    saveStatus: document.getElementById("saveStatus"),
-    storageStatus: document.getElementById("storageStatus"),
-    nextButton: document.getElementById("nextReadingButton"),
-    warning: document.getElementById("mileageWarning"),
-    warningText: document.getElementById("mileageWarningText"),
-    suggestButton: document.getElementById("mileageSuggestButton"),
-    overrideButton: document.getElementById("mileageOverrideButton")
+    summary: document.getElementById("summary"),
+    refreshButton: document.getElementById("refreshButton")
 };
 
 const FIELD_ELEMENTS = {
@@ -69,8 +67,8 @@ const FIELD_ELEMENTS = {
 
 /* ========================================
    SAVE QUEUE
-   Saves run one after another so a quick tap on a
-   chip can never race the odometer save.
+   Saves run one after another so a chip tap can
+   never race the odometer save.
 ======================================== */
 
 function queueSave(task) {
@@ -79,7 +77,6 @@ function queueSave(task) {
         .then(task)
         .catch(error => {
             console.error("Save failed:", error);
-            setSaveStatus("Save failed", true);
             showToast(error.message || "Save failed", true);
         });
 
@@ -96,8 +93,6 @@ async function startApplication() {
 
     try {
 
-        setSaveStatus("Loading…");
-
         if (!(await initialiseDatabase())) {
             throw new Error("Database initialisation failed.");
         }
@@ -109,6 +104,7 @@ async function startApplication() {
         }
 
         appSettings = await getAllSettings();
+        applyColours(appSettings.colors);
 
         initialiseCamera();
         initialiseMileageInput();
@@ -124,15 +120,10 @@ async function startApplication() {
             navigator.storage.persist().catch(() => {});
         }
 
-        await refreshStatusPill();
-
-        document.addEventListener("visibilitychange", handleVisibilityChange);
-
     } catch (error) {
 
         console.error("DrivingLog startup error:", error);
-        elements.storageStatus.textContent = "ERROR";
-        setSaveStatus("Startup error", true);
+        elements.lastReading.textContent = "Startup error. Try ↻ or reopen the app.";
 
     }
 
@@ -140,7 +131,7 @@ async function startApplication() {
 
 
 /* ========================================
-   PREPARE A NEW READING
+   PREPARE A NEW READING (↻ or opening the app)
 ======================================== */
 
 async function prepareNewEntry() {
@@ -150,31 +141,17 @@ async function prepareNewEntry() {
     entryStartedAt = null;
     entryTouched = false;
     mileageDirty = false;
-    overrideLowMileage = false;
+    mileageError = "";
     pendingPhotoBlob = null;
 
     appSettings = await getAllSettings();
     previousRecord = await getLatestRecord();
 
-    hideMileageWarning();
     clearEntryPhoto();
-    setPhotoStatus("");
 
-    // Odometer: pre-fill the leading digits of the last reading.
+    const baseline = getBaselineMileage();
 
-    let prefill = "";
-    const drop = Number(appSettings.prefillDropDigits) || 0;
-
-    if (previousRecord && drop > 0) {
-        const last = String(previousRecord.mileage);
-        prefill = last.length > drop ? last.slice(0, -drop) : "";
-    }
-
-    elements.mileage.value = prefill;
-    mileagePrefill = prefill;
-    savedMileageValue = "";
-
-    // From: where the car is now.
+    elements.mileage.value = baseline === null ? "" : String(baseline);
 
     elements.from.value = previousRecord
         ? locationAfter(previousRecord)
@@ -182,33 +159,57 @@ async function prepareNewEntry() {
 
     elements.to.value = "";
     elements.notes.value = "";
-
     savedFieldValues = { origin: "", destination: "", notes: "" };
 
-    renderLastReading();
-
-    elements.nextButton.disabled = true;
-    setSaveStatus("Ready");
-
+    setNotesOpen(false);
+    renderHeader();
+    renderMileageDisplay();
     await refreshPlaceChips();
-
     updateLive();
+    renderSummary();
     startLiveTimer();
 
 }
 
-function renderLastReading() {
+// The lowest number allowed, and what the odometer shows to start.
 
-    if (!previousRecord) {
-        elements.lastReadingText.textContent = "None yet. This is your first reading.";
+function getBaselineMileage() {
+
+    if (previousRecord) {
+        return previousRecord.mileage;
+    }
+
+    const starting = appSettings.startingMileage;
+
+    return Number.isSafeInteger(starting) ? starting : null;
+
+}
+
+function renderHeader() {
+
+    const header = elements.lastReading;
+    header.classList.remove("needs-setup");
+
+    if (previousRecord) {
+        const where = locationAfter(previousRecord);
+        header.textContent =
+            `Last: ${previousRecord.mileage.toLocaleString("en-ZA")} · ${formatTime(previousRecord.timestamp)}` +
+            (where ? ` · ${where}` : "");
         return;
     }
 
-    const where = locationAfter(previousRecord);
+    if (activeRecordId) {
+        header.textContent = "First reading";
+        return;
+    }
 
-    elements.lastReadingText.textContent =
-        `${formatKm(previousRecord.mileage)} · ${formatDisplayDateTime(previousRecord.timestamp)}` +
-        (where ? ` · ${where}` : "");
+    if (Number.isSafeInteger(appSettings.startingMileage)) {
+        header.textContent = `No readings yet · starting ${appSettings.startingMileage.toLocaleString("en-ZA")}`;
+        return;
+    }
+
+    header.textContent = "No readings yet · add starting mileage in Settings";
+    header.classList.add("needs-setup");
 
 }
 
@@ -227,51 +228,133 @@ function markEntryStarted(photoTime) {
         : now;
 
     entryTouched = true;
-    updateLive();
 
 }
 
 
 /* ========================================
-   LIVE DISTANCE / TIME LINE
+   ODOMETER DISPLAY
+   A styled copy of the number sits under a see-through
+   input: leading digits faded, the last 2-3 white.
 ======================================== */
 
+function editDigitCount() {
+    return Number(appSettings.editDigits) === 2 ? 2 : 3;
+}
+
+function renderMileageDisplay() {
+
+    const value = elements.mileage.value;
+    const display = elements.display;
+
+    display.innerHTML = "";
+
+    if (!value) {
+        const empty = document.createElement("span");
+        empty.className = "odo-faded";
+        empty.textContent = "000000";
+        display.appendChild(empty);
+        return;
+    }
+
+    const split = Math.max(0, value.length - editDigitCount());
+
+    const faded = document.createElement("span");
+    faded.className = "odo-faded";
+    faded.textContent = value.slice(0, split);
+
+    const edit = document.createElement("span");
+    edit.className = "odo-edit";
+    edit.textContent = value.slice(split);
+
+    display.append(faded, edit);
+
+    elements.saveButton.classList.toggle("unsaved", mileageDirty);
+
+}
+
+function selectEditDigits() {
+
+    const input = elements.mileage;
+
+    if (mileageDirty || document.activeElement !== input) {
+        return;
+    }
+
+    const end = input.value.length;
+    const start = Math.max(0, end - editDigitCount());
+
+    input.setSelectionRange(start, end);
+
+}
+
+
+/* ========================================
+   LIVE LINE + ARRIVED / DEPARTED
+======================================== */
+
+function currentDistance() {
+
+    const typed = elements.mileage.value.trim();
+
+    if (!previousRecord || !/^\d+$/.test(typed)) {
+        return null;
+    }
+
+    return Number(typed) - previousRecord.mileage;
+
+}
+
 function updateLive() {
-
-    const referenceTime = activeTimestamp || Date.now();
-
-    elements.timestamp.textContent = activeTimestamp
-        ? formatDisplayDateTime(activeTimestamp)
-        : `${formatDisplayDateTime(referenceTime)} (now)`;
 
     const line = elements.liveLine;
     line.className = "live-line";
 
-    if (!previousRecord) {
-        line.textContent = "First reading";
+    updateFromStatus();
+
+    if (mileageError) {
+        line.textContent = mileageError;
+        line.classList.add("error");
         return;
     }
 
+    if (!previousRecord) {
+        line.textContent = activeRecordId ? "First reading · saved" : "First reading";
+        return;
+    }
+
+    const referenceTime = activeTimestamp || Date.now();
     const elapsed = Math.max(0, Math.floor((referenceTime - previousRecord.timestamp) / 60000));
-    const typed = elements.mileage.value.trim();
+    const distance = currentDistance();
     const where = locationAfter(previousRecord);
 
-    if (typed.length < String(previousRecord.mileage).length) {
+    if (distance === null) {
         line.textContent = `${formatDuration(elapsed)} since the last reading`;
-        return;
-    }
-
-    const distance = Number(typed) - previousRecord.mileage;
-
-    if (distance === 0) {
+    } else if (distance === 0) {
         line.textContent = `Parked ${formatDuration(elapsed)}${where ? " at " + where : ""}`;
         line.classList.add("parked");
     } else if (distance > 0) {
         line.textContent = `+${formatKm(distance)} · ${formatDuration(elapsed)} driving`;
         line.classList.add("driving");
     } else {
-        line.textContent = `${formatKm(Math.abs(distance))} lower than the last reading`;
-        line.classList.add("warn");
+        line.textContent = `Lower than the last reading (${formatKm(previousRecord.mileage)})`;
+        line.classList.add("error");
+    }
+
+}
+
+function updateFromStatus() {
+
+    const tag = elements.fromStatus;
+    const status = previousRecord ? statusFromDistance(currentDistance()) : "departed";
+
+    tag.className = "status-tag";
+
+    if (status === "arrived" || status === "departed") {
+        tag.textContent = status;
+        tag.classList.add(`status-${status}`);
+    } else {
+        tag.textContent = "";
     }
 
 }
@@ -279,7 +362,12 @@ function updateLive() {
 function startLiveTimer() {
 
     clearInterval(liveTimer);
-    liveTimer = setInterval(updateLive, 20000);
+    liveTimer = setInterval(() => {
+        updateLive();
+        if (!activeRecordId) {
+            renderSummary();
+        }
+    }, 20000);
 
 }
 
@@ -292,27 +380,15 @@ function initialiseMileageInput() {
 
     const input = elements.mileage;
 
-    // Until you start typing, always put the cursor after the
-    // pre-filled digits, wherever on the number you tapped.
-    const cursorToEnd = () => {
-        if (!mileageDirty && !activeRecordId && input.value === mileagePrefill) {
-            const end = input.value.length;
-            input.setSelectionRange(end, end);
-        }
-    };
-
+    // Tapping the number selects the white digits (until you
+    // start typing), wherever on the number you tapped.
     input.addEventListener("focus", () => {
-        cursorToEnd();
-        setTimeout(cursorToEnd, 0);
+        selectEditDigits();
+        setTimeout(selectEditDigits, 0);
     });
 
-    input.addEventListener("click", cursorToEnd);
-    input.addEventListener("pointerup", () => setTimeout(cursorToEnd, 0));
-    input.addEventListener("keydown", event => {
-        if (/^\d$/.test(event.key)) {
-            cursorToEnd();
-        }
-    });
+    input.addEventListener("click", selectEditDigits);
+    input.addEventListener("pointerup", () => setTimeout(selectEditDigits, 0));
 
     input.addEventListener("input", () => {
 
@@ -323,151 +399,152 @@ function initialiseMileageInput() {
         }
 
         mileageDirty = true;
-        overrideLowMileage = false;
-        hideMileageWarning();
+        mileageError = "";
         markEntryStarted();
+        renderMileageDisplay();
         updateLive();
+        renderSummary();
 
     });
 
+    // The tick on the Android keyboard.
     input.addEventListener("keydown", event => {
         if (event.key === "Enter") {
             event.preventDefault();
-            input.blur();
+            saveReading({ fromKeyboard: true });
         }
     });
 
-    input.addEventListener("blur", () => commitMileage());
-
-    elements.suggestButton.addEventListener("click", () => {
-        input.value = elements.suggestButton.dataset.value;
-        mileageDirty = true;
-        hideMileageWarning();
-        updateLive();
-        commitMileage();
+    input.addEventListener("blur", () => {
+        // Left empty: put the number back.
+        if (!input.value) {
+            const baseline = getBaselineMileage();
+            input.value = activeRecordId ? savedMileageText : (baseline === null ? "" : String(baseline));
+            mileageDirty = false;
+            renderMileageDisplay();
+            updateLive();
+        }
     });
 
-    elements.overrideButton.addEventListener("click", () => {
-        overrideLowMileage = true;
-        mileageDirty = true;
-        hideMileageWarning();
-        commitMileage();
-    });
+    // SAVE: keep the keyboard steady while the button is pressed.
+    elements.saveButton.addEventListener("mousedown", event => event.preventDefault());
+    elements.saveButton.addEventListener("click", () => saveReading({ fromKeyboard: false }));
 
 }
 
-function commitMileage() {
+
+/* ========================================
+   SAVE (tick or SAVE button)
+   Saves everything on screen into the reading, then
+   exports a data file (if turned on in Settings).
+======================================== */
+
+function saveReading(options = {}) {
 
     return queueSave(async () => {
 
-        if (!mileageDirty) {
+        const input = elements.mileage;
+        const raw = input.value.trim();
+
+        if (!/^\d+$/.test(raw)) {
+            showMileageError("Enter the odometer reading.");
             return;
-        }
-
-        const raw = elements.mileage.value.trim();
-
-        if (raw === "") {
-
-            if (activeRecordId) {
-                elements.mileage.value = savedMileageValue;
-                mileageDirty = false;
-                updateLive();
-                showToast("The odometer reading can't be empty.", true);
-            }
-
-            return;
-
         }
 
         const mileage = Number(raw);
+        const floor = getBaselineMileage();
 
-        if (previousRecord && mileage < previousRecord.mileage && !overrideLowMileage) {
-            showMileageWarning(mileage);
+        if (floor !== null && mileage < floor) {
+            showMileageError(`Invalid: lower than the last reading (${formatKm(floor)}). Enter it again.`);
             return;
         }
 
-        mileageDirty = false;
-        setSaveStatus("Saving…");
+        mileageError = "";
+
+        const fields = {
+            mileage: mileage,
+            origin: elements.from.value,
+            destination: elements.to.value,
+            notes: elements.notes.value
+        };
 
         if (activeRecordId) {
 
-            await editRecord(activeRecordId, { mileage: mileage }, "entry");
+            await editRecord(activeRecordId, fields, "entry");
 
         } else {
 
             const record = await createRecord({
-                mileage: mileage,
-                timestamp: entryStartedAt || Date.now(),
-                origin: elements.from.value,
-                destination: elements.to.value,
-                notes: elements.notes.value
+                ...fields,
+                timestamp: entryStartedAt || Date.now()
             });
 
             activeRecordId = record.id;
             activeTimestamp = record.timestamp;
 
-            savedFieldValues = {
-                origin: record.origin,
-                destination: record.destination,
-                notes: record.notes
-            };
-
             if (pendingPhotoBlob) {
                 await attachPhotoToRecord(record.id, pendingPhotoBlob, "entry");
                 pendingPhotoBlob = null;
-                setPhotoStatus("Photo saved");
             }
-
-            elements.nextButton.disabled = false;
-            await refreshStatusPill();
 
         }
 
-        savedMileageValue = raw;
+        mileageDirty = false;
+        savedMileageText = String(mileage);
+        savedFieldValues = {
+            origin: fields.origin.trim(),
+            destination: fields.destination.trim(),
+            notes: fields.notes
+        };
+
+        if (options.fromKeyboard || document.activeElement === input) {
+            input.blur();
+        }
+
+        renderHeader();
+        renderMileageDisplay();
         updateLive();
-        setSaveStatus("Saved ✓");
+        renderSummary();
+        await refreshPlaceChips();
+
+        let message = "Saved";
+
+        if (appSettings.autoExport) {
+            try {
+                const name = await exportDataFile();
+                message = `Saved · ${name}`;
+            } catch (error) {
+                console.error("Auto export failed:", error);
+                showToast("Saved, but the export failed.", true);
+                return;
+            }
+        }
+
+        showToast(message);
 
     });
 
 }
 
+function showMileageError(message) {
 
-/* ========================================
-   LOWER-THAN-BEFORE WARNING
-   With 3 digits pre-filled, 123 9|80 -> 124 0|10
-   means the pre-fill is one thousand short.
-======================================== */
+    mileageError = message;
+    updateLive();
 
-function showMileageWarning(mileage) {
+    const input = elements.mileage;
 
-    const previous = previousRecord.mileage;
-    const drop = Number(appSettings.prefillDropDigits) || 0;
-    const step = drop > 0 ? 10 ** drop : 0;
-    const suggestion = mileage + step;
+    // Ready to type again: the white digits are selected.
+    mileageDirty = false;
+    input.focus();
+    selectEditDigits();
 
-    elements.warningText.textContent =
-        `${formatKm(mileage)} is lower than the last reading (${formatKm(previous)}). Not saved yet.`;
-
-    if (step && suggestion >= previous && suggestion - previous < step) {
-        elements.suggestButton.textContent = `Use ${formatKm(suggestion)}`;
-        elements.suggestButton.dataset.value = String(suggestion);
-        elements.suggestButton.hidden = false;
-    } else {
-        elements.suggestButton.hidden = true;
-    }
-
-    elements.warning.hidden = false;
-    setSaveStatus("Check the odometer", true);
-
-}
-
-function hideMileageWarning() {
-    elements.warning.hidden = true;
 }
 
 
 /* ========================================
    FROM / TO / NOTES
+   Once the reading exists, changes go straight into
+   it. Before that they wait for the first save.
 ======================================== */
 
 function initialiseFieldSaving() {
@@ -476,9 +553,7 @@ function initialiseFieldSaving() {
 
         element.addEventListener("input", () => {
             entryTouched = true;
-            if (!activeRecordId) {
-                setSaveStatus("Enter the odometer to save");
-            }
+            renderSummary();
         });
 
         element.addEventListener("blur", () => saveEntryField(field));
@@ -494,6 +569,23 @@ function initialiseFieldSaving() {
 
     }
 
+    elements.notesToggle.addEventListener("click", () => {
+        const open = elements.notes.hidden;
+        setNotesOpen(open);
+        if (open) {
+            elements.notes.focus();
+        }
+    });
+
+}
+
+function setNotesOpen(open) {
+
+    elements.notes.hidden = !open;
+
+    const hasNotes = elements.notes.value.trim() !== "";
+    elements.notesToggle.textContent = open ? "− Notes" : (hasNotes ? "Notes ✓" : "+ Notes");
+
 }
 
 function saveEntryField(field) {
@@ -503,21 +595,18 @@ function saveEntryField(field) {
         const element = FIELD_ELEMENTS[field];
         const value = field === "notes" ? element.value : element.value.trim();
 
-        if (!activeRecordId) {
-            // Kept in the form and saved with the odometer reading.
-            return;
+        if (field === "notes" && !value) {
+            setNotesOpen(false);
         }
 
-        if (value === savedFieldValues[field]) {
+        if (!activeRecordId || value === savedFieldValues[field]) {
             return;
         }
-
-        setSaveStatus("Saving…");
 
         await editRecord(activeRecordId, { [field]: value }, "entry");
-
         savedFieldValues[field] = value;
-        setSaveStatus("Saved ✓");
+
+        renderSummary();
 
         if (field !== "notes") {
             await refreshPlaceChips();
@@ -540,83 +629,117 @@ async function refreshPlaceChips() {
 
 async function pickPlace(field, place) {
 
-    const element = FIELD_ELEMENTS[field];
-
-    element.value = place;
+    FIELD_ELEMENTS[field].value = place;
     entryTouched = true;
-
-    if (!activeRecordId) {
-        setSaveStatus("Enter the odometer to save");
-    }
 
     await saveEntryField(field);
     await refreshPlaceChips();
+    renderSummary();
 
 }
 
 
 /* ========================================
-   NEXT READING
+   SUMMARY (scroll down)
 ======================================== */
 
-async function startNextReading() {
-
-    if (document.activeElement && document.activeElement.blur) {
-        document.activeElement.blur();
-    }
-
-    await saveQueue;
-    await prepareNewEntry();
-
-    showToast("Ready for the next reading");
-
+function summaryRow(label, value, className = "") {
+    return `<div class="summary-row"><span>${escapeHTML(label)}</span><strong class="${className}">${escapeHTML(value)}</strong></div>`;
 }
 
-async function handleVisibilityChange() {
+function renderSummary() {
 
-    if (document.visibilityState !== "visible") {
-        return;
+    const typed = elements.mileage.value.trim();
+    const distance = currentDistance();
+    const status = previousRecord ? statusFromDistance(distance) : "departed";
+    const from = elements.from.value.trim();
+    const to = elements.to.value.trim();
+    const notes = elements.notes.value.trim();
+
+    const when = activeTimestamp || entryStartedAt || Date.now();
+    const elapsed = previousRecord ? Math.max(0, Math.floor((when - previousRecord.timestamp) / 60000)) : null;
+
+    let state = "Not saved yet";
+
+    if (activeRecordId) {
+        state = mileageDirty ? `${activeRecordId} · changes not saved` : `${activeRecordId} · saved`;
     }
 
-    await saveQueue;
+    let html = `
+        <div class="summary-block">
+            <div class="summary-head"><span>THIS READING</span><span>${escapeHTML(state)}</span></div>
+            ${summaryRow("Odometer", typed ? formatKm(Number(typed)) : "—")}
+            ${summaryRow("Time", formatDisplayDateTime(when) + (activeTimestamp ? "" : " (now)"))}
+            ${summaryRow("From", from ? `${from} (${status === "check" ? "?" : status})` : "—", from === PLACE_LATER ? "later" : "")}
+            ${summaryRow("To", to || "—", to === PLACE_LATER ? "later" : "")}`;
 
-    const minutes = Number(appSettings.newEntryAfterMinutes) || 0;
+    if (previousRecord) {
 
-    if (activeRecordId && minutes > 0) {
+        let since = "—";
 
-        const record = await getRecord(activeRecordId);
-        const lastActivity = record ? record.modified : 0;
-
-        if (Date.now() - lastActivity > minutes * 60000) {
-            await prepareNewEntry();
-            if (currentScreen !== "log") {
-                showScreen("log");
-            }
-            return;
+        if (distance !== null && distance > 0) {
+            since = `+${formatKm(distance)} in ${formatDuration(elapsed)}`;
+        } else if (distance === 0) {
+            since = `0 km · parked ${formatDuration(elapsed)}`;
+        } else if (distance !== null) {
+            since = "Lower than the last reading";
         }
 
+        html += summaryRow("Since last", since);
+
     }
 
-    if (!activeRecordId && !entryTouched) {
-        await prepareNewEntry();
+    if (notes) {
+        html += summaryRow("Notes", notes);
     }
 
-    updateLive();
+    html += `<div id="summaryPhoto" class="summary-photo"></div></div>`;
+
+    if (previousRecord) {
+
+        const route = previousRecord.destination
+            ? `${previousRecord.origin || "?"} → ${previousRecord.destination}`
+            : (previousRecord.origin ? `at ${previousRecord.origin}` : "—");
+
+        html += `
+            <div class="summary-block">
+                <div class="summary-head"><span>LAST READING</span><span>${escapeHTML(previousRecord.id)}</span></div>
+                ${summaryRow("Odometer", formatKm(previousRecord.mileage))}
+                ${summaryRow("Time", formatDisplayDateTime(previousRecord.timestamp))}
+                ${summaryRow("Place", route)}
+            </div>`;
+
+    }
+
+    elements.summary.innerHTML = html;
+
+    if (entryPhotoBlob && entryPhotoUrl) {
+        const image = document.createElement("img");
+        image.src = entryPhotoUrl;
+        image.alt = "Odometer photo";
+        image.addEventListener("click", () => openLightbox(entryPhotoBlob));
+        document.getElementById("summaryPhoto").appendChild(image);
+    }
 
 }
 
-// Coming back to LOG from another screen: pick up any
-// changes made in History, Backup or Settings.
+
+/* ========================================
+   COMING BACK TO LOG FROM ANOTHER SCREEN
+   Picks up changes made in History or Settings.
+======================================== */
 
 async function syncEntryScreen() {
 
     await saveQueue;
 
+    appSettings = await getAllSettings();
+
     if (!activeRecordId) {
         if (!entryTouched) {
             await prepareNewEntry();
         } else {
-            appSettings = await getAllSettings();
+            renderMileageDisplay();
             await refreshPlaceChips();
         }
         return;
@@ -629,12 +752,15 @@ async function syncEntryScreen() {
         return;
     }
 
-    appSettings = await getAllSettings();
     previousRecord = await getRecordBefore(record.id);
     activeTimestamp = record.timestamp;
 
-    elements.mileage.value = String(record.mileage);
-    savedMileageValue = String(record.mileage);
+    savedMileageText = String(record.mileage);
+
+    if (!mileageDirty) {
+        elements.mileage.value = savedMileageText;
+    }
+
     elements.from.value = record.origin;
     elements.to.value = record.destination;
     elements.notes.value = record.notes;
@@ -642,36 +768,14 @@ async function syncEntryScreen() {
 
     if (!record.photoId) {
         clearEntryPhoto();
-        setPhotoStatus("");
     }
 
-    renderLastReading();
+    setNotesOpen(false);
+    renderHeader();
+    renderMileageDisplay();
     await refreshPlaceChips();
     updateLive();
-
-}
-
-
-/* ========================================
-   STATUS
-======================================== */
-
-function setSaveStatus(message, isError = false) {
-    elements.saveStatus.textContent = message;
-    elements.saveStatus.classList.toggle("error", isError);
-}
-
-async function refreshStatusPill() {
-
-    const settings = await getAllSettings();
-    const count = (await getAllRecords()).length;
-    const pill = elements.storageStatus;
-
-    const last = settings.lastBackup;
-    const due = count > 0 && (!last || Date.now() - last > BACKUP_REMINDER_DAYS * 86400000);
-
-    pill.textContent = due ? "BACKUP DUE" : "LOCAL";
-    pill.classList.toggle("due", due);
+    renderSummary();
 
 }
 
@@ -691,9 +795,23 @@ function initialiseNavigation() {
         });
     });
 
-    elements.nextButton.addEventListener("click", startNextReading);
+    elements.refreshButton.addEventListener("click", async () => {
+        if (document.activeElement && document.activeElement.blur) {
+            document.activeElement.blur();
+        }
+        await saveQueue;
+        if (currentScreen !== "log") {
+            showScreen("log");
+        }
+        elements.refreshButton.classList.add("spin");
+        setTimeout(() => elements.refreshButton.classList.remove("spin"), 500);
+        await prepareNewEntry();
+        window.scrollTo(0, 0);
+    });
 
-    elements.storageStatus.addEventListener("click", () => showScreen("backup"));
+    elements.lastReading.addEventListener("click", () => {
+        showScreen(previousRecord ? "history" : "settings");
+    });
 
     document.getElementById("lightbox").addEventListener("click", closeLightbox);
 

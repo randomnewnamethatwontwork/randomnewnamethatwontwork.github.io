@@ -45,20 +45,36 @@ function historyDetailOpen() {
    LIST
 ======================================== */
 
-function describeRoute(record) {
+// "Shop (arrived)", "Shop (departed) → Home"; X in its own colour.
 
-    const from = record.origin || "";
-    const to = record.destination || "";
+function placeHTML(name) {
 
-    if (to) {
-        return { text: `${from || "?"} → ${to}`, arriving: false };
+    if (name === PLACE_LATER) {
+        return `<span class="later">X</span>`;
     }
 
-    if (from) {
-        return { text: `at ${from}`, arriving: true };
+    return escapeHTML(name || "?");
+
+}
+
+function routeHTML(record, calc) {
+
+    const status = statusFromDistance(calc ? calc.distance : null);
+    const tag = status === "check"
+        ? ""
+        : ` <span class="status-${status}">(${status})</span>`;
+
+    if (!record.origin && !record.destination) {
+        return `<span class="muted">No place filled in</span>`;
     }
 
-    return { text: "No place filled in", arriving: true };
+    let html = `${placeHTML(record.origin)}${tag}`;
+
+    if (record.destination) {
+        html += ` → ${placeHTML(record.destination)}`;
+    }
+
+    return html;
 
 }
 
@@ -128,7 +144,6 @@ function createHistoryCard(record, calc) {
     card.type = "button";
     card.className = "history-card";
 
-    const route = describeRoute(record);
     const summary = describeCalculation(calc);
     const edits = normaliseHistory(record.history).filter(entry => entry.source === "edit").length;
 
@@ -136,10 +151,14 @@ function createHistoryCard(record, calc) {
         card.classList.add("has-error");
     }
 
+    if (hasPlaceLater(record)) {
+        card.classList.add("has-later");
+    }
+
     card.innerHTML = `
         <div class="history-card-header">
             <span class="history-time">${escapeHTML(formatTime(record.timestamp))}</span>
-            <span class="history-route ${route.arriving ? "arriving" : ""}">${escapeHTML(route.text)}</span>
+            <span class="history-route">${routeHTML(record, calc)}</span>
             <span class="history-mileage">${escapeHTML(record.mileage.toLocaleString("en-ZA"))}</span>
         </div>
         <div class="history-card-footer">
@@ -205,8 +224,8 @@ async function openRecordDetail(recordId) {
 
         <div class="detail-rows">
             ${detailRow("When", formatDisplayDateTime(record.timestamp))}
-            ${detailRow("From", record.origin || "—")}
-            ${detailRow("To", record.destination || "— (arrived)")}
+            ${detailRow("From", record.origin ? `${record.origin} (${statusFromDistance(calc ? calc.distance : null)})` : "—")}
+            ${detailRow("To", record.destination || "—")}
             ${detailRow("Distance", summary.distance)}
             ${detailRow("Time", summary.time)}
         </div>

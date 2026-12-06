@@ -182,13 +182,19 @@ function clearAllPhotos() {
 ======================================== */
 
 const DEFAULT_SETTINGS = {
+    startingMileage: null,   // used until the first reading exists
     homePlace: "Home",
     places: [],              // places added by hand in Settings
     hiddenPlaces: [],        // places removed from the quick-pick list
-    prefillDropDigits: 3,    // 123456 -> "123" is prefilled; 0 turns prefill off
-    newEntryAfterMinutes: 10,
-    lastBackup: null
+    editDigits: 3,           // how many of the last digits show white
+    exportPattern: "DrivingLog_{yyyy}{MM}{dd}_{HH}{mm}{ss}",
+    autoExport: true,        // data file on every save
+    colors: {},              // colour overrides, see settings.js
+    lastExport: null         // { name, at }
 };
+
+// Settings that belong to this phone, not to a backup.
+const LOCAL_ONLY_SETTINGS = ["lastExport"];
 
 async function getSetting(key) {
 
@@ -216,6 +222,16 @@ async function getAllSettings() {
     for (const row of rows || []) {
         settings[row.key] = row.value;
     }
+
+    // Carry over the v2 pre-fill setting if it was changed.
+    const keys = new Set((rows || []).map(row => row.key));
+    if (!keys.has("editDigits") && (settings.prefillDropDigits === 2 || settings.prefillDropDigits === 3)) {
+        settings.editDigits = settings.prefillDropDigits;
+    }
+
+    delete settings.prefillDropDigits;
+    delete settings.newEntryAfterMinutes;
+    delete settings.lastBackup;
 
     return settings;
 

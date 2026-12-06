@@ -3,9 +3,8 @@
    Odometer Photographs
 
    The photo can be taken before the reading is
-   typed: it is held until the mileage is saved,
-   then stored with that reading. Tap the preview
-   to see it full screen while you type.
+   saved: it is held until you save, then stored
+   with that reading.
 
    Photos are shrunk to at most 1600 px on the long
    side so they stay small (roughly 150-300 KB).
@@ -81,7 +80,7 @@ function takePhoto() {
 
 
 /* ========================================
-   ENTRY SCREEN CAMERA
+   ENTRY SCREEN CAMERA (small icon, top right)
 ======================================== */
 
 function initialiseCamera() {
@@ -103,12 +102,6 @@ function initialiseCamera() {
 
     });
 
-    document.getElementById("photoPreview").addEventListener("click", () => {
-        if (entryPhotoBlob) {
-            openLightbox(entryPhotoBlob);
-        }
-    });
-
 }
 
 async function handleEntryPhoto(file) {
@@ -119,23 +112,20 @@ async function handleEntryPhoto(file) {
 
     markEntryStarted(file.lastModified);
 
-    setPhotoStatus("Saving photo…");
-
     const blob = await compressImage(file);
 
     if (activeRecordId) {
         await attachPhotoToRecord(activeRecordId, blob, "entry");
         pendingPhotoBlob = null;
-        setPhotoStatus("Photo saved");
+        showToast("Photo saved");
     } else {
         pendingPhotoBlob = blob;
-        setPhotoStatus("Photo ready · saves with the reading");
+        showToast("Photo ready · saves with the reading");
     }
 
     showEntryPhoto(blob);
 
 }
-
 
 /* ========================================
    STORE A PHOTO AGAINST A READING
@@ -177,7 +167,9 @@ async function detachPhotoFromRecord(recordId, source) {
 
 
 /* ========================================
-   ENTRY PREVIEW
+   ENTRY PHOTO STATE
+   A dot on the camera icon shows a photo is attached;
+   the thumbnail is in the summary below.
 ======================================== */
 
 function showEntryPhoto(blob) {
@@ -187,9 +179,11 @@ function showEntryPhoto(blob) {
     entryPhotoBlob = blob;
     entryPhotoUrl = URL.createObjectURL(blob);
 
-    const preview = document.getElementById("photoPreview");
-    preview.style.backgroundImage = `url("${entryPhotoUrl}")`;
-    preview.hidden = false;
+    document.getElementById("photoDot").hidden = false;
+
+    if (typeof renderSummary === "function") {
+        renderSummary();
+    }
 
 }
 
@@ -202,12 +196,6 @@ function clearEntryPhoto() {
     entryPhotoUrl = null;
     entryPhotoBlob = null;
 
-    const preview = document.getElementById("photoPreview");
-    preview.style.backgroundImage = "";
-    preview.hidden = true;
+    document.getElementById("photoDot").hidden = true;
 
-}
-
-function setPhotoStatus(message) {
-    document.getElementById("photoStatus").textContent = message;
 }

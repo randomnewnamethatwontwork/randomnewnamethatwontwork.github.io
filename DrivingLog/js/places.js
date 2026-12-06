@@ -2,15 +2,15 @@
    DrivingLog
    Places (quick-pick chips)
 
-   The quick-pick list is built from:
+   The chips are built from:
      - your home place (always first)
-     - places added by hand in Settings
-     - every place you have typed in a reading,
-       most used first
+     - places added in Settings
+     - every place you have typed, most used first
+     - X, always last: "fill in later"
    Places removed in Settings stay hidden.
 ======================================== */
 
-const MAX_CHIPS = 8;
+const MAX_CHIPS = 7;     // plus the X chip
 
 async function getPlaceSuggestions() {
 
@@ -26,7 +26,7 @@ async function getPlaceSuggestions() {
 
         const clean = (name || "").trim();
 
-        if (!clean) {
+        if (!clean || clean === PLACE_LATER) {
             return;
         }
 
@@ -60,6 +60,7 @@ async function getPlaceSuggestions() {
 
 /* ========================================
    RENDER CHIPS
+   Tapping the chip that is already chosen clears it.
 ======================================== */
 
 function renderPlaceChips(container, places, currentValue, onPick) {
@@ -68,7 +69,7 @@ function renderPlaceChips(container, places, currentValue, onPick) {
 
     const current = (currentValue || "").trim().toLowerCase();
 
-    places.slice(0, MAX_CHIPS).forEach(place => {
+    [...places.slice(0, MAX_CHIPS), PLACE_LATER].forEach(place => {
 
         const chip = document.createElement("button");
 
@@ -76,14 +77,21 @@ function renderPlaceChips(container, places, currentValue, onPick) {
         chip.className = "place-chip";
         chip.textContent = place;
 
-        if (place.toLowerCase() === current) {
+        if (place === PLACE_LATER) {
+            chip.classList.add("later-chip");
+            chip.title = "Fill in later";
+        }
+
+        const selected = place.toLowerCase() === current;
+
+        if (selected) {
             chip.classList.add("selected");
         }
 
-        // Keep the keyboard from flashing up when a chip is tapped.
+        // Keep the keyboard from popping up when a chip is tapped.
         chip.addEventListener("mousedown", event => event.preventDefault());
 
-        chip.addEventListener("click", () => onPick(place));
+        chip.addEventListener("click", () => onPick(selected ? "" : place));
 
         container.appendChild(chip);
 
